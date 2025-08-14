@@ -71,87 +71,96 @@ const convertEventToBackendBounty = (event: Omit<Event, 'id'>): BackendBountyReq
   };
 };
 
+// Helper to decode Base64URL JWT payload safely across environments
+const decodeJwtPayload = (token: string): any => {
+  const parts = token.split('.');
+  if (parts.length !== 3) {
+    throw new Error('Invalid JWT token format');
+  }
+  const base64Url = parts[1];
+  const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+
+  // Prefer global atob if available (web/Expo web)
+  try {
+    // @ts-ignore
+    if (typeof atob === 'function') {
+      // @ts-ignore
+      const json = decodeURIComponent(escape(atob(padded)));
+      return JSON.parse(json);
+    }
+  } catch (_) {}
+
+  // Fallback to Buffer if available (Node-like envs)
+  try {
+    // @ts-ignore
+    if (typeof Buffer !== 'undefined') {
+      // @ts-ignore
+      const json = Buffer.from(padded, 'base64').toString('utf-8');
+      return JSON.parse(json);
+    }
+  } catch (_) {}
+
+  throw new Error('No base64 decoder available to parse JWT payload');
+};
+
 // Helper function to extract user info from JWT token
 const extractUserFromToken = (token: string): Student | Faculty | Admin => {
-  try {
-    // JWT tokens have 3 parts separated by dots
-    const parts = token.split('.');
-    if (parts.length !== 3) {
-      throw new Error('Invalid JWT token format');
-    }
-    
-    // Decode the payload (second part)
-    const payload = JSON.parse(atob(parts[1]));
-    console.log('JWT payload:', payload);
-    
-    // Extract user information from the token
-    const userInfo = {
-      id: payload.id || '1',
-      email: payload.email || payload.username || 'user@example.com',
-      name: payload.name || payload.username || 'User',
-      role: payload.role || 'student',
-      profileImage: payload.profileImage || undefined,
-      createdAt: new Date().toISOString(),
-    };
-    
-    // Create role-specific user object
-    switch (payload.role) {
-      case 'student':
-        return {
-          ...userInfo,
-          role: 'student',
-          department: payload.department || 'Computer Science',
-          year: payload.year || 3,
-          totalPoints: payload.totalPoints || 0,
-          achievements: [],
-          badges: [],
-        } as Student;
-        
-      case 'faculty':
-        return {
-          ...userInfo,
-          role: 'faculty',
-          department: payload.department || 'Computer Science',
-          subject: payload.subject || 'Data Structures',
-          qrCode: payload.qrCode || `FAC_${Math.random().toString(36).substr(2, 9)}`,
-        } as Faculty;
-        
-      case 'admin':
-        return {
-          ...userInfo,
-          role: 'admin',
-          collegeName: payload.collegeName || 'Tech University',
-          permissions: payload.permissions || ['user_management', 'points_management', 'events_management'],
-        } as Admin;
-        
-      default:
-        // Default to student if role is not recognized
-        return {
-          ...userInfo,
-          role: 'student',
-          department: payload.department || 'Computer Science',
-          year: payload.year || 3,
-          totalPoints: payload.totalPoints || 0,
-          achievements: [],
-          badges: [],
-        } as Student;
-    }
-  } catch (error) {
-    console.error('Error extracting user from token:', error);
-    
-    // Return a default user object if token parsing fails
-    return {
-      id: '1',
-      email: 'user@example.com',
-      name: 'User',
-      role: 'student',
-      department: 'Computer Science',
-      year: 3,
-      totalPoints: 0,
-      achievements: [],
-      badges: [],
-      createdAt: new Date().toISOString(),
-    } as Student;
+  // Will throw if token is invalid/un-decodable so callers can handle appropriately
+  const payload = decodeJwtPayload(token);
+  console.log('JWT payload:', payload);
+  
+  // Extract user information from the token
+  const userInfo = {
+    id: payload.id || '1',
+    email: payload.email || payload.username || 'user@example.com',
+    name: payload.name || payload.username || 'User',
+    role: payload.role || 'student',
+    profileImage: payload.profileImage || undefined,
+    createdAt: new Date().toISOString(),
+  };
+  
+  // Create role-specific user object
+  switch (payload.role) {
+    case 'student':
+      return {
+        ...userInfo,
+        role: 'student',
+        department: payload.department || 'Computer Science',
+        year: payload.year || 3,
+        totalPoints: payload.totalPoints || 0,
+        achievements: [],
+        badges: [],
+      } as Student;
+      
+    case 'faculty':
+      return {
+        ...userInfo,
+        role: 'faculty',
+        department: payload.department || 'Computer Science',
+        subject: payload.subject || 'Data Structures',
+        qrCode: payload.qrCode || `FAC_${Math.random().toString(36).substr(2, 9)}`,
+      } as Faculty;
+      
+    case 'admin':
+      return {
+        ...userInfo,
+        role: 'admin',
+        collegeName: payload.collegeName || 'Tech University',
+        permissions: payload.permissions || ['user_management', 'points_management', 'events_management'],
+      } as Admin;
+      
+    default:
+      // Default to student if role is not recognized
+      return {
+        ...userInfo,
+        role: 'student',
+        department: payload.department || 'Computer Science',
+        year: payload.year || 3,
+        totalPoints: payload.totalPoints || 0,
+        achievements: [],
+        badges: [],
+      } as Student;
   }
 };
 
@@ -204,14 +213,13 @@ api.interceptors.request.use(
       if (token) {
         config.headers.Authorization = `Bearer ${token}`;
         console.log('🔑 Added auth token to request:', config.url);
-        console.log('🔑 Token length:', token.length);
-        console.log('🔑 Token preview:', token.substring(0, 20) + '...');
+        // Avoid logging token details in production for security
       } else {
         console.log('⚠️ No auth token found for request:', config.url);
       }
       
       // Log all headers being sent
-      console.log('📤 Request headers:', config.headers);
+      // Avoid logging full request headers with sensitive info
       console.log('📤 Request method:', config.method);
       console.log('📤 Request URL:', config.url);
     } catch (error) {
@@ -393,8 +401,7 @@ export const testAPI = {
       const token = await AsyncStorage.getItem('authToken');
       console.log('🔍 Current auth token:', token ? 'Present' : 'Missing');
       if (token) {
-        console.log('🔍 Token length:', token.length);
-        console.log('🔍 Token preview:', token.substring(0, 20) + '...');
+        // Avoid logging token details in production for security
         
         // Validate JWT token format
         const parts = token.split('.');
@@ -405,7 +412,7 @@ export const testAPI = {
         
         try {
           // Try to decode the payload
-          const payload = JSON.parse(atob(parts[1]));
+          const payload = decodeJwtPayload(token);
           console.log('🔍 Token payload:', payload);
           console.log('🔍 Token expires at:', payload.exp ? new Date(payload.exp * 1000) : 'No expiration');
           
@@ -710,7 +717,7 @@ export const eventAPI = {
 
   // Unregister from an event
   unregisterFromEvent: async (eventId: string, userId: string) => {
-    const response = await api.delete(`/events/${eventId}/register/${userId}`);
+    const response = await api.delete(`/api/bounties/${eventId}/register/${userId}`);
     return response.data;
   },
 
@@ -964,46 +971,35 @@ export const authAPI = {
   // Login
   login: async (identifier: string, password: string, role: string) => {
     try {
-      console.log('Making login API call with:', { identifier, password, role });
+      console.log('Making login API call');
       console.log('API URL:', '/api/auth/login');
-      console.log('Request body:', { identifier, password, role });
+      // Avoid logging raw credentials
       
       const response = await api.post('/api/auth/login', { 
-        name: identifier, // Pass identifier as name for backend compatibility
+        identifier,
         password,
         role
       });
       
-      console.log('Login API response:', response.data);
-      console.log('Response data type:', typeof response.data);
-      console.log('Response data keys:', Object.keys(response.data || {}));
-      
       // Handle different response formats
       const data = response.data;
       
-      // Log the exact structure
-      console.log('Full response structure:', JSON.stringify(data, null, 2));
-      
       if (data && data.token) {
         console.log('✅ Found token in response');
-        
-        // Extract user info from JWT token
-        const userInfo = extractUserFromToken(data.token);
-        
+        const userInfo = data.user ? (data.user as Student | Faculty | Admin) : extractUserFromToken(data.token);
         return {
           token: data.token,
           user: userInfo
         } as { token: string; user: Student | Faculty | Admin };
       } else if (data && data.access_token) {
         console.log('✅ Found access_token in response');
-        const userInfo = extractUserFromToken(data.access_token);
+        const userInfo = data.user ? (data.user as Student | Faculty | Admin) : extractUserFromToken(data.access_token);
         return {
           token: data.access_token,
           user: userInfo
         } as { token: string; user: Student | Faculty | Admin };
       } else {
-        console.warn('❌ Unexpected login response format:', data);
-        console.warn('Available keys:', Object.keys(data || {}));
+        console.warn('❌ Unexpected login response format');
         return null;
       }
     } catch (error: any) {
@@ -1011,9 +1007,6 @@ export const authAPI = {
       if (error.response) {
         console.error('Error status:', error.response.status);
         console.error('Error data:', error.response.data);
-        alert('Login failed: ' + (error.response.data?.message || JSON.stringify(error.response.data)));
-      } else {
-        alert('Login failed: ' + error.message);
       }
       throw error;
     }
