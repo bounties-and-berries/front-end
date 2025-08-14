@@ -19,14 +19,47 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [token, setToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
-  // Auto-login is disabled: always require login on app start
+  // Restore session from AsyncStorage on app start
   useEffect(() => {
-    setIsLoading(false);
-    setUser(null);
-    setToken(null);
-    // Optionally clear AsyncStorage to remove any cached credentials
-    AsyncStorage.removeItem('authToken');
-    AsyncStorage.removeItem('user');
+    let isMounted = true;
+
+    const restoreSession = async () => {
+      try {
+        const [storedToken, storedUser] = await Promise.all([
+          AsyncStorage.getItem('authToken'),
+          AsyncStorage.getItem('user'),
+        ]);
+
+        if (!isMounted) return;
+
+        if (storedToken && storedUser) {
+          setToken(storedToken);
+          try {
+            const parsedUser: User = JSON.parse(storedUser);
+            setUser(parsedUser);
+          } catch {
+            // Invalid user JSON, clear corrupted entry
+            await AsyncStorage.removeItem('user');
+            setUser(null);
+          }
+        } else {
+          setUser(null);
+          setToken(null);
+        }
+      } catch (e) {
+        console.error('Failed to restore auth session:', e);
+        setUser(null);
+        setToken(null);
+      } finally {
+        if (isMounted) setIsLoading(false);
+      }
+    };
+
+    restoreSession();
+
+    return () => {
+      isMounted = false;
+    };
   }, []);
 
   const login = async (email: string, password: string, role: string): Promise<boolean> => {
